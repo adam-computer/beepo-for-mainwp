@@ -18,6 +18,10 @@ class Beepo_MainWP extends Beepo_Integration {
 	const STATE = 'beepo_mainwp_state';
 	/** What the last "updates waiting" card counted, so the same list isn't sent every day. */
 	const UPDATES_HASH = 'beepo_mainwp_updates_hash';
+	/** Per client site with its own chat in Beepo: what its last "updates waiting" card counted. */
+	const SITE_HASHES = 'beepo_mainwp_site_hashes';
+	/** Client sites whose cards go to their own chat in Beepo (agency key, a chat per site), for an hour. */
+	const OWN_CHATS = 'beepo_mainwp_own_chats';
 	/** Cron job that runs Update all after a tap. */
 	const UPDATE_JOB = 'beepo_mainwp_update_all';
 
@@ -131,7 +135,7 @@ class Beepo_MainWP extends Beepo_Integration {
 		add_action( 'mainwp_after_plugin_theme_translation_update', array( $this, 'items_updated' ), 10, 4 );
 		add_action( 'mainwp_site_added', array( $this, 'site_added' ), 10, 1 );
 		add_action( 'beepo_daily', array( $this, 'updates_waiting' ) );
-		add_action( self::UPDATE_JOB, array( $this, 'run_update_all' ) );
+		add_action( self::UPDATE_JOB, array( $this, 'run_update_all' ), 10, 3 );
 		add_filter( 'beepo_action_handlers', array( $this, 'handlers' ) );
 	}
 
@@ -500,6 +504,7 @@ class Beepo_MainWP extends Beepo_Integration {
 			}
 			$out['sites'][ (int) $site->id ] = array(
 				'name'    => $this->name_of( $site ),
+				'url'     => (string) $site->url,
 				'plugins' => array_keys( $plugins ),
 				'themes'  => array_keys( $themes ),
 				'core'    => $core ? (string) $core['new'] : '',
@@ -512,71 +517,238 @@ class Beepo_MainWP extends Beepo_Integration {
 	}
 
 	/**
-	 * Once a day: what's waiting across all sites, when it changed since the last card.
+	 * A site address without its scheme and trailing slash, to compare MainWP's list with Beepo's.
+	 *
+	 * @param string $url Address.
+	 * @return string
+	 */
+	protected function site_key( $url ) {
+		return strtolower( (string) preg_replace( '#^https?://#i', '', untrailingslashit( (string) $url ) ) );
+	}
+
+	/**
+	 * Client sites whose cards go to their own chat in Beepo: they joined with an agency key that makes a
+	 * chat per site. Beepo puts this dashboard's down, up and sync cards about them in their chat by itself;
+	 * updates are split here, so each of those sites gets its own card and its own Update button.
+	 * Asked once an hour; when Beepo can't be reached, nothing is split.
+	 *
+	 * @return array<string, true> Site keys (site_key()).
+	 */
+	protected function own_chats() {
+		$cached = get_transient( self::OWN_CHATS );
+		if ( is_array( $cached ) ) {
+			return $cached;
+		}
+		$token = Beepo_Settings::token();
+		if ( '' === $token ) {
+			return array();
+		}
+		$response = wp_remote_get(
+			Beepo_Settings::api_url() . '/v1/connect/wordpress/client-chats',
+			array(
+				'timeout' => 5,
+				'headers' => array( 'Authorization' => 'Bearer ' . $token ),
+			)
+		);
+		if ( is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response ) ) {
+			return array();
+		}
+		$body  = json_decode( (string) wp_remote_retrieve_body( $response ), true );
+		$sites = array();
+		foreach ( is_array( $body ) && isset( $body['sites'] ) && is_array( $body['sites'] ) ? $body['sites'] : array() as $url ) {
+			if ( is_string( $url ) ) {
+				$sites[ $this->site_key( $url ) ] = true;
+			}
+		}
+		set_transient( self::OWN_CHATS, $sites, HOUR_IN_SECONDS );
+		return $sites;
+	}
+
+	/**
+	 * Splits waiting sites into those with their own chat in Beepo and the rest.
+	 *
+	 * @param array $sites waiting()['sites'].
+	 * @return array{0: array, 1: array} Own-chat sites, the rest; both keyed by MainWP site id.
+	 */
+	protected function split( array $sites ) {
+		$own  = $this->own_chats();
+		$mine = array();
+		$rest = array();
+		foreach ( $sites as $id => $site ) {
+			if ( isset( $own[ $this->site_key( $site['url'] ) ] ) ) {
+				$mine[ $id ] = $site;
+			} else {
+				$rest[ $id ] = $site;
+			}
+		}
+		return array( $mine, $rest );
+	}
+
+	/**
+	 * "12 plugins, 2 themes, WordPress" for a card title.
+	 *
+	 * @param int $plugins Plugins.
+	 * @param int $themes  Themes.
+	 * @param int $core    Sites with a WordPress update.
+	 * @param int $sites   Sites on the card.
+	 * @return string
+	 */
+	protected function parts( $plugins, $themes, $core, $sites ) {
+		$parts = array();
+		if ( $plugins ) {
+			/* translators: %d: count */
+			$parts[] = sprintf( _n( '%d plugin', '%d plugins', $plugins, 'beepo-for-mainwp' ), $plugins );
+		}
+		if ( $themes ) {
+			/* translators: %d: count */
+			$parts[] = sprintf( _n( '%d theme', '%d themes', $themes, 'beepo-for-mainwp' ), $themes );
+		}
+		if ( $core ) {
+			$parts[] = 1 === $sites
+				? __( 'WordPress', 'beepo-for-mainwp' )
+				/* translators: %d: count */
+				: sprintf( _n( 'WordPress on %d site', 'WordPress on %d sites', $core, 'beepo-for-mainwp' ), $core );
+		}
+		return implode( ', ', $parts );
+	}
+
+	/**
+	 * Update button for a card.
+	 *
+	 * @param int    $plugins Plugins it updates.
+	 * @param string $hash    What the card counted.
+	 * @param int    $site_id One site, or 0 for the sites on the shared card.
+	 * @return array
+	 */
+	protected function update_button( $plugins, $hash, $site_id = 0 ) {
+		if ( ! $plugins ) {
+			return array();
+		}
+		$payload = array( 'hash' => $hash );
+		if ( $site_id ) {
+			$payload['site_id'] = (int) $site_id;
+		}
+		return Beepo_Events::buttons(
+			array(
+				Beepo_Events::button(
+					'mainwp.update_all',
+					$site_id
+						/* translators: %d: count */
+						? sprintf( _n( 'Update %d plugin', 'Update %d plugins', $plugins, 'beepo-for-mainwp' ), $plugins )
+						/* translators: %d: count */
+						: sprintf( _n( 'Update %d plugin', 'Update all %d plugins', $plugins, 'beepo-for-mainwp' ), $plugins ),
+					$payload,
+					'primary'
+				),
+			)
+		);
+	}
+
+	/**
+	 * Once a day: what's waiting, when it changed since the last card. Sites with their own chat in Beepo
+	 * (a chat per site) get one card each, which Beepo puts in their chat; the rest share one card.
 	 */
 	public function updates_waiting() {
 		if ( ! $this->on( 'mainwp.updates_waiting' ) ) {
 			return;
 		}
 		$w = $this->waiting();
-		if ( ! $w['sites'] ) {
+		list( $mine, $rest ) = $this->split( $w['sites'] );
+
+		// One card per site with its own chat.
+		$hashes = get_option( self::SITE_HASHES, array() );
+		$hashes = is_array( $hashes ) ? array_intersect_key( $hashes, $mine ) : array();
+		foreach ( $mine as $id => $site ) {
+			$hash = md5( (string) wp_json_encode( $site ) );
+			if ( isset( $hashes[ $id ] ) && $hashes[ $id ] === $hash ) {
+				continue;
+			}
+			$hashes[ $id ] = $hash;
+			$plugins       = count( $site['plugins'] );
+			$themes        = count( $site['themes'] );
+			$core          = '' !== $site['core'] ? 1 : 0;
+			$names         = array_map(
+				static function ( $file ) {
+					return dirname( $file ) !== '.' ? dirname( $file ) : basename( $file, '.php' );
+				},
+				array_slice( $site['plugins'], 0, 8 )
+			);
+			$lines         = $names ? array( implode( ', ', $names ) . ( $plugins > 8 ? '…' : '' ) ) : array();
+			if ( $themes ) {
+				$lines[] = implode( ', ', array_slice( $site['themes'], 0, 8 ) );
+			}
+			if ( $core ) {
+				/* translators: %s: version */
+				$lines[] = sprintf( __( 'WordPress %s', 'beepo-for-mainwp' ), $site['core'] );
+			}
+			$data = array(
+				'client_site'    => $site['url'],
+				'mainwp_site_id' => (int) $id,
+			);
+			foreach ( array( 'plugins' => $plugins, 'themes' => $themes ) as $k => $n ) {
+				if ( $n ) {
+					$data[ $k ] = $n;
+				}
+			}
+			Beepo_Events::emit(
+				'mainwp.updates_waiting',
+				array(
+					/* translators: 1: list like "3 plugins, 1 theme", 2: site name */
+					'title'   => sprintf( __( '%1$s to update on %2$s', 'beepo-for-mainwp' ), $this->parts( $plugins, $themes, $core, 1 ), $site['name'] ),
+					'message' => implode( "\n", $lines ),
+					'group'   => 'mainwp-updates-' . (int) $id,
+					'url'     => $this->site_admin_url( (int) $id ),
+					'actions' => $this->update_button( $plugins, $hash, (int) $id ),
+					'data'    => $data,
+				)
+			);
+		}
+		update_option( self::SITE_HASHES, $hashes, false );
+
+		// The rest on one card.
+		$count = count( $rest );
+		if ( ! $count ) {
 			delete_option( self::UPDATES_HASH );
 			return;
 		}
-		$hash = md5( (string) wp_json_encode( $w['sites'] ) );
+		$hash = md5( (string) wp_json_encode( $rest ) );
 		if ( get_option( self::UPDATES_HASH ) === $hash ) {
 			return;
 		}
 		update_option( self::UPDATES_HASH, $hash, false );
-
-		$parts = array();
-		if ( $w['plugins'] ) {
+		$plugins = 0;
+		$themes  = 0;
+		$core    = 0;
+		$lines   = array();
+		foreach ( $rest as $site ) {
+			$n        = count( $site['plugins'] ) + count( $site['themes'] ) + ( '' !== $site['core'] ? 1 : 0 );
+			$plugins += count( $site['plugins'] );
+			$themes  += count( $site['themes'] );
+			$core    += '' !== $site['core'] ? 1 : 0;
+			if ( count( $lines ) < 8 ) {
+				$lines[] = sprintf( '%s: %d', $site['name'], $n );
+			}
+		}
+		if ( $count > 8 ) {
 			/* translators: %d: count */
-			$parts[] = sprintf( _n( '%d plugin', '%d plugins', $w['plugins'], 'beepo-for-mainwp' ), $w['plugins'] );
+			$lines[] = sprintf( __( 'and %d more sites', 'beepo-for-mainwp' ), $count - 8 );
 		}
-		if ( $w['themes'] ) {
-			/* translators: %d: count */
-			$parts[] = sprintf( _n( '%d theme', '%d themes', $w['themes'], 'beepo-for-mainwp' ), $w['themes'] );
+		$data = array( 'sites' => $count );
+		foreach ( array( 'plugins' => $plugins, 'themes' => $themes, 'core' => $core ) as $k => $n ) {
+			if ( $n ) {
+				$data[ $k ] = $n;
+			}
 		}
-		if ( $w['core'] ) {
-			/* translators: %d: count */
-			$parts[] = sprintf( _n( 'WordPress on %d site', 'WordPress on %d sites', $w['core'], 'beepo-for-mainwp' ), $w['core'] );
-		}
-		$lines = array();
-		foreach ( array_slice( $w['sites'], 0, 8, true ) as $site ) {
-			$n       = count( $site['plugins'] ) + count( $site['themes'] ) + ( '' !== $site['core'] ? 1 : 0 );
-			$lines[] = sprintf( '%s: %d', $site['name'], $n );
-		}
-		if ( count( $w['sites'] ) > 8 ) {
-			/* translators: %d: count */
-			$lines[] = sprintf( __( 'and %d more sites', 'beepo-for-mainwp' ), count( $w['sites'] ) - 8 );
-		}
-		$count = count( $w['sites'] );
 		Beepo_Events::emit(
 			'mainwp.updates_waiting',
 			array(
 				/* translators: 1: list like "12 plugins, 2 themes", 2: count of sites */
-				'title'   => sprintf( _n( '%1$s to update on %2$d site', '%1$s to update on %2$d sites', $count, 'beepo-for-mainwp' ), implode( ', ', $parts ), $count ),
+				'title'   => sprintf( _n( '%1$s to update on %2$d site', '%1$s to update on %2$d sites', $count, 'beepo-for-mainwp' ), $this->parts( $plugins, $themes, $core, $count ), $count ),
 				'message' => implode( "\n", $lines ),
 				'group'   => 'mainwp-updates',
 				'url'     => admin_url( 'admin.php?page=UpdatesManage' ),
-				'actions' => $w['plugins'] ? Beepo_Events::buttons(
-					array(
-						Beepo_Events::button(
-							'mainwp.update_all',
-							/* translators: %d: count */
-							sprintf( _n( 'Update %d plugin', 'Update all %d plugins', $w['plugins'], 'beepo-for-mainwp' ), $w['plugins'] ),
-							array( 'hash' => $hash ),
-							'primary'
-						),
-					)
-				) : array(),
-				'data'    => array(
-					'sites'   => $count,
-					'plugins' => $w['plugins'],
-					'themes'  => $w['themes'],
-					'core'    => $w['core'],
-				),
+				'actions' => $this->update_button( $plugins, $hash ),
+				'data'    => $data,
 			)
 		);
 	}
@@ -593,9 +765,24 @@ class Beepo_MainWP extends Beepo_Integration {
 	}
 
 	/**
+	 * The sites an Update button covers: one site (site_id, a card in that site's chat), or the sites on
+	 * the shared card (all waiting sites without their own chat).
+	 *
+	 * @param int $site_id One site, or 0.
+	 * @return array waiting()['sites'] for those sites.
+	 */
+	protected function covered( $site_id ) {
+		$sites = $this->waiting()['sites'];
+		if ( $site_id ) {
+			return isset( $sites[ $site_id ] ) ? array( $site_id => $sites[ $site_id ] ) : array();
+		}
+		return $this->split( $sites )[1];
+	}
+
+	/**
 	 * "Update all plugins": runs in the background (it can take minutes), then a card says how it went.
 	 *
-	 * @param array  $payload Payload.
+	 * @param array  $payload Payload: hash, and site_id on a one-site card.
 	 * @param string $who     Who pressed.
 	 * @return string|WP_Error
 	 */
@@ -603,19 +790,25 @@ class Beepo_MainWP extends Beepo_Integration {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return new WP_Error( 'beepo_cant', __( 'The user buttons act as can’t run updates in MainWP.', 'beepo-for-mainwp' ) );
 		}
-		$w = $this->waiting();
-		if ( ! $w['plugins'] ) {
+		$site_id = is_array( $payload ) && isset( $payload['site_id'] ) ? absint( $payload['site_id'] ) : 0;
+		$sites   = $this->covered( $site_id );
+		$plugins = 0;
+		foreach ( $sites as $site ) {
+			$plugins += count( $site['plugins'] );
+		}
+		if ( ! $plugins ) {
 			return __( 'Nothing to update any more.', 'beepo-for-mainwp' );
 		}
-		if ( get_transient( self::UPDATE_JOB ) ) {
-			return __( 'Update all is already running. A card follows when it’s done.', 'beepo-for-mainwp' );
+		$job = self::UPDATE_JOB . ( $site_id ? '_' . $site_id : '' );
+		if ( get_transient( $job ) ) {
+			return __( 'The update is already running. A card follows when it’s done.', 'beepo-for-mainwp' );
 		}
-		set_transient( self::UPDATE_JOB, 1, 30 * MINUTE_IN_SECONDS );
-		wp_schedule_single_event( time(), self::UPDATE_JOB, array( (int) get_current_user_id(), (string) $who ) );
+		set_transient( $job, 1, 30 * MINUTE_IN_SECONDS );
+		wp_schedule_single_event( time(), self::UPDATE_JOB, array( (int) get_current_user_id(), (string) $who, $site_id ) );
 		spawn_cron();
-		$sites = count( $w['sites'] );
+		$count = count( $sites );
 		/* translators: 1: count of plugins, 2: count of sites */
-		return sprintf( _n( 'Updating %1$d plugins on %2$d site. A card follows when it’s done.', 'Updating %1$d plugins on %2$d sites. A card follows when it’s done.', $sites, 'beepo-for-mainwp' ), $w['plugins'], $sites );
+		return sprintf( _n( 'Updating %1$d plugins on %2$d site. A card follows when it’s done.', 'Updating %1$d plugins on %2$d sites. A card follows when it’s done.', $count, 'beepo-for-mainwp' ), $plugins, $count );
 	}
 
 	/**
@@ -623,22 +816,26 @@ class Beepo_MainWP extends Beepo_Integration {
 	 *
 	 * @param int    $user_id Who buttons act as.
 	 * @param string $who     Who pressed, for the result card.
+	 * @param int    $site_id One site, or 0 for the sites on the shared card.
 	 */
-	public function run_update_all( $user_id = 0, $who = '' ) {
+	public function run_update_all( $user_id = 0, $who = '', $site_id = 0 ) {
+		$site_id = (int) $site_id;
+		$job     = self::UPDATE_JOB . ( $site_id ? '_' . $site_id : '' );
 		if ( $user_id ) {
 			wp_set_current_user( (int) $user_id );
 		}
 		if ( ! class_exists( '\\MainWP\\Dashboard\\MainWP_Updates_Handler' ) ) {
-			delete_transient( self::UPDATE_JOB );
+			delete_transient( $job );
 			return;
 		}
 		// Many sites take a while; WP-Cron's usual limit would stop it halfway.
 		if ( function_exists( 'set_time_limit' ) ) {
 			set_time_limit( 0 ); // phpcs:ignore Squiz.PHP.DiscouragedFunctions.Discouraged -- a long background job.
 		}
+		$sites  = $this->covered( $site_id );
 		$ok     = array();
 		$failed = array();
-		foreach ( $this->waiting()['sites'] as $id => $site ) {
+		foreach ( $sites as $id => $site ) {
 			if ( ! $site['plugins'] ) {
 				continue;
 			}
@@ -654,8 +851,40 @@ class Beepo_MainWP extends Beepo_Integration {
 				$failed[] = $site['name'] . ': ' . wp_strip_all_tags( $e->getMessage() );
 			}
 		}
-		delete_option( self::UPDATES_HASH );
-		delete_transient( self::UPDATE_JOB );
+		if ( $site_id ) {
+			$hashes = get_option( self::SITE_HASHES, array() );
+			if ( is_array( $hashes ) ) {
+				unset( $hashes[ $site_id ] );
+				update_option( self::SITE_HASHES, $hashes, false );
+			}
+		} else {
+			delete_option( self::UPDATES_HASH );
+		}
+		delete_transient( $job );
+		$who_line = '' !== $who ? sprintf( /* translators: %s: person */ __( 'Started by %s.', 'beepo-for-mainwp' ), $who ) : '';
+		if ( $site_id && isset( $sites[ $site_id ] ) ) {
+			// A one-site card: the result goes to the same chat, as part of that site's updates card.
+			$site = $sites[ $site_id ];
+			Beepo_Events::emit(
+				'mainwp.updates_done',
+				array(
+					'title'   => $failed
+						/* translators: %s: site name */
+						? sprintf( __( 'Updates on %s finished with errors', 'beepo-for-mainwp' ), $site['name'] )
+						/* translators: %s: site name */
+						: sprintf( __( 'Updates on %s done', 'beepo-for-mainwp' ), $site['name'] ),
+					'message' => trim( ( $failed ? implode( '; ', $failed ) . "\n" : '' ) . $who_line ),
+					'status'  => $failed ? 'warning' : 'success',
+					'group'   => 'mainwp-updates-' . $site_id,
+					'url'     => $this->site_admin_url( $site_id ),
+					'data'    => array(
+						'client_site'    => $site['url'],
+						'mainwp_site_id' => $site_id,
+					),
+				)
+			);
+			return;
+		}
 		$lines = array();
 		if ( $ok ) {
 			/* translators: %s: site names */
@@ -673,7 +902,7 @@ class Beepo_MainWP extends Beepo_Integration {
 					? sprintf( __( 'Update all: %1$d sites done, %2$d with errors', 'beepo-for-mainwp' ), count( $ok ), count( $failed ) )
 					/* translators: %d: sites */
 					: sprintf( _n( 'Update all: %d site updated', 'Update all: %d sites updated', count( $ok ), 'beepo-for-mainwp' ), count( $ok ) ),
-				'message' => implode( "\n", $lines ) . ( '' !== $who ? "\n" . sprintf( /* translators: %s: person */ __( 'Started by %s.', 'beepo-for-mainwp' ), $who ) : '' ),
+				'message' => implode( "\n", $lines ) . ( '' !== $who_line ? "\n" . $who_line : '' ),
 				'status'  => $failed ? 'warning' : 'success',
 				'group'   => 'mainwp-updates',
 				'url'     => admin_url( 'admin.php?page=UpdatesManage' ),

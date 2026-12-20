@@ -5,7 +5,7 @@ Requires at least: 6.5
 Tested up to: 6.9
 Requires PHP: 7.4
 Requires Plugins: beepo, mainwp
-Stable tag: 0.1.0
+Stable tag: 0.1.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -52,6 +52,10 @@ Anyone with access to the chat who can press buttons. The update runs as the Wor
 No. They don't send events out. You can still put Beepo on every client site with an agency key.
 
 == Changelog ==
+
+= 0.1.1 =
+* A chat per site: when client sites joined Beepo with an agency key that makes a chat per site, each of them gets its own updates card with an Update button for that site, in its own chat. The other sites share one card as before. Down, back up and sync cards about those sites go to their chat too (Beepo does that).
+* Fixed: the Update all result card now says who pressed the button.
 
 = 0.1.0 =
 * First version: down and back-up, sync failed, update failed, daily updates waiting with Update all, Update all result, client site added. Moved out of the Beepo plugin (0.4.0) into its own add-on.
