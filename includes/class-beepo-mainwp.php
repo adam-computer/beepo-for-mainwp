@@ -20,7 +20,7 @@ class Beepo_MainWP extends Beepo_Integration {
 	const UPDATES_HASH = 'beepo_mainwp_updates_hash';
 	/** Per client site with its own chat in Beepo: what its last "updates waiting" card counted. */
 	const SITE_HASHES = 'beepo_mainwp_site_hashes';
-	/** Client sites whose cards go to their own chat in Beepo (agency key, a chat per site), for an hour. */
+	/** Client sites whose cards go to a chat of their own in Beepo, for an hour. */
 	const OWN_CHATS = 'beepo_mainwp_own_chats';
 	/** Cron job that runs Update all after a tap. */
 	const UPDATE_JOB = 'beepo_mainwp_update_all';
@@ -527,8 +527,8 @@ class Beepo_MainWP extends Beepo_Integration {
 	}
 
 	/**
-	 * Client sites whose cards go to their own chat in Beepo: they joined with an agency key that makes a
-	 * chat per site. Beepo puts this dashboard's down, up and sync cards about them in their chat by itself;
+	 * Client sites whose cards go to their own chat in Beepo: the only site in their chat, usually moved
+	 * there to share it with that client. Beepo puts this dashboard's down, up and sync cards about them in their chat by itself;
 	 * updates are split here, so each of those sites gets its own card and its own Update button.
 	 * Asked once an hour; when Beepo can't be reached, nothing is split.
 	 *

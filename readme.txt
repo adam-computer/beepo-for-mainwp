@@ -54,7 +54,7 @@ No. They don't send events out. You can still put Beepo on every client site wit
 == Changelog ==
 
 = 0.1.1 =
-* A chat per site: when client sites joined Beepo with an agency key that makes a chat per site, each of them gets its own updates card with an Update button for that site, in its own chat. The dashboard's own card still lists every site with Update all, and after Update all each client's card gets a done step. Down, back up and sync cards about those sites go to their chat too (Beepo does that).
+* Client sites with a chat of their own: when you move a client site to its own chat in Beepo (to share it with that client), it gets its own updates card there with an Update button for that site. The dashboard's card still lists every site with Update all, and after Update all the site's card gets a done step. Down, back up and sync cards about that site go to its chat too (Beepo does that).
 * Fixed: the Update all result card now says who pressed the button.
 
 = 0.1.0 =
