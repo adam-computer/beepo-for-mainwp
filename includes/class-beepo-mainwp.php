@@ -653,7 +653,7 @@ class Beepo_MainWP extends Beepo_Integration {
 			return;
 		}
 		$w = $this->waiting();
-		list( $mine, $rest ) = $this->split( $w['sites'] );
+		$mine = $this->split( $w['sites'] )[0];
 
 		// One card per site with its own chat.
 		$hashes = get_option( self::SITE_HASHES, array() );
@@ -705,13 +705,15 @@ class Beepo_MainWP extends Beepo_Integration {
 		}
 		update_option( self::SITE_HASHES, $hashes, false );
 
-		// The rest on one card.
-		$count = count( $rest );
+		// Every site on one card in this dashboard's chat, with Update all. With a chat per site that is the
+		// one button for all of them; without, it's the only card.
+		$all   = $w['sites'];
+		$count = count( $all );
 		if ( ! $count ) {
 			delete_option( self::UPDATES_HASH );
 			return;
 		}
-		$hash = md5( (string) wp_json_encode( $rest ) );
+		$hash = md5( (string) wp_json_encode( $all ) );
 		if ( get_option( self::UPDATES_HASH ) === $hash ) {
 			return;
 		}
@@ -720,7 +722,7 @@ class Beepo_MainWP extends Beepo_Integration {
 		$themes  = 0;
 		$core    = 0;
 		$lines   = array();
-		foreach ( $rest as $site ) {
+		foreach ( $all as $site ) {
 			$n        = count( $site['plugins'] ) + count( $site['themes'] ) + ( '' !== $site['core'] ? 1 : 0 );
 			$plugins += count( $site['plugins'] );
 			$themes  += count( $site['themes'] );
@@ -765,8 +767,8 @@ class Beepo_MainWP extends Beepo_Integration {
 	}
 
 	/**
-	 * The sites an Update button covers: one site (site_id, a card in that site's chat), or the sites on
-	 * the shared card (all waiting sites without their own chat).
+	 * The sites an Update button covers: one site (site_id, a card in that site's chat), or every waiting
+	 * site (Update all on the dashboard's card).
 	 *
 	 * @param int $site_id One site, or 0.
 	 * @return array waiting()['sites'] for those sites.
@@ -776,7 +778,7 @@ class Beepo_MainWP extends Beepo_Integration {
 		if ( $site_id ) {
 			return isset( $sites[ $site_id ] ) ? array( $site_id => $sites[ $site_id ] ) : array();
 		}
-		return $this->split( $sites )[1];
+		return $sites;
 	}
 
 	/**
@@ -816,7 +818,7 @@ class Beepo_MainWP extends Beepo_Integration {
 	 *
 	 * @param int    $user_id Who buttons act as.
 	 * @param string $who     Who pressed, for the result card.
-	 * @param int    $site_id One site, or 0 for the sites on the shared card.
+	 * @param int    $site_id One site, or 0 for every waiting site.
 	 */
 	public function run_update_all( $user_id = 0, $who = '', $site_id = 0 ) {
 		$site_id = (int) $site_id;
@@ -884,6 +886,37 @@ class Beepo_MainWP extends Beepo_Integration {
 				)
 			);
 			return;
+		}
+		// Sites with their own chat: their updates card gets a done step there too.
+		$own = $this->split( $sites )[0];
+		foreach ( $own as $id => $site ) {
+			if ( ! $site['plugins'] ) {
+				continue;
+			}
+			$bad = array_values( array_filter( $failed, static function ( $line ) use ( $site ) {
+				return 0 === strpos( $line, $site['name'] . ':' );
+			} ) );
+			Beepo_Events::emit(
+				'mainwp.updates_done',
+				array(
+					'title'   => $bad
+						/* translators: %s: site name */
+						? sprintf( __( 'Updates on %s finished with errors', 'beepo-for-mainwp' ), $site['name'] )
+						/* translators: %s: site name */
+						: sprintf( __( 'Updates on %s done', 'beepo-for-mainwp' ), $site['name'] ),
+					'message' => trim( ( $bad ? implode( '; ', $bad ) . "\n" : '' ) . __( 'From Update all on the MainWP Dashboard.', 'beepo-for-mainwp' ) ),
+					'status'  => $bad ? 'warning' : 'success',
+					'group'   => 'mainwp-updates-' . (int) $id,
+					'url'     => $this->site_admin_url( (int) $id ),
+					'data'    => array(
+						'client_site'    => $site['url'],
+						'mainwp_site_id' => (int) $id,
+					),
+				)
+			);
+		}
+		if ( $own ) {
+			update_option( self::SITE_HASHES, array_diff_key( (array) get_option( self::SITE_HASHES, array() ), $own ), false );
 		}
 		$lines = array();
 		if ( $ok ) {
