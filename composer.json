@@ -1,0 +1,36 @@
+{
+    "name": "beepo/beepo-for-mainwp",
+    "description": "Phone alerts from your MainWP Dashboard: client sites down and back up, failed syncs and updates, and an Update all button. An add-on for the Beepo plugin.",
+    "type": "wordpress-plugin",
+    "license": "GPL-2.0-or-later",
+    "keywords": [
+        "wordpress",
+        "wordpress-plugin",
+        "mainwp",
+        "mainwp-extension",
+        "notifications",
+        "push notifications",
+        "alerts",
+        "uptime",
+        "monitoring"
+    ],
+    "homepage": "https://beepo.dev/recipes/mainwp",
+    "support": {
+        "issues": "https://github.com/adam-computer/beepo-for-mainwp/issues",
+        "source": "https://github.com/adam-computer/beepo-for-mainwp",
+        "docs": "https://docs.beepo.dev/guides/wordpress"
+    },
+    "require": {
+        "php": ">=7.4",
+        "composer/installers": "^1.0 || ^2.0",
+        "beepo/beepo-wp": ">=0.4.1"
+    },
+    "extra": {
+        "installer-name": "beepo-for-mainwp"
+    },
+    "config": {
+        "allow-plugins": {
+            "composer/installers": true
+        }
+    }
+}
