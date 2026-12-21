@@ -41,7 +41,7 @@ This add-on sends nothing by itself. Its cards go out through the Beepo plugin, 
 
 = Do I need a Beepo account? =
 
-Yes. Beepo is free for 5,000 cards a month. Get the app from the App Store, or use it on the web at app.beepo.dev.
+Yes. Beepo is free for 5,000 cards a month. Get the app from the App Store or Google Play, or use it on the web at app.beepo.dev.
 
 = Who can press Update all? =
 
