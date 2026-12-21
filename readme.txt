@@ -5,7 +5,7 @@ Requires at least: 6.5
 Tested up to: 6.9
 Requires PHP: 7.4
 Requires Plugins: beepo, mainwp
-Stable tag: 0.1.1
+Stable tag: 0.1.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -20,7 +20,7 @@ Beepo for MainWP adds MainWP cards to the [Beepo plugin](https://wordpress.org/p
 * **Sync failed**: MainWP can't reach a client site. Once, until a sync works again.
 * **Update failed**: a plugin, theme or WordPress update from MainWP failed, with MainWP's reason.
 * **Updates waiting**: once a day, which client sites have updates, with an **Update all plugins** button. A second card says what worked. Updates you told MainWP to ignore, and suspended sites, are left out.
-* **Client site added** (off by default).
+* **Client site added**.
 
 Everything comes from MainWP on the dashboard, so nothing extra is needed on the client sites. For cards from inside each client site (crashes, failed logins, orders, forms), install Beepo on them too with one agency key: each site joins Beepo by itself, in one chat or a chat per site.
 
@@ -52,6 +52,9 @@ Anyone with access to the chat who can press buttons. The update runs as the Wor
 No. They don't send events out. You can still put Beepo on every client site with an agency key.
 
 == Changelog ==
+
+= 0.1.2 =
+* "Client site added" is on by default.
 
 = 0.1.1 =
 * Client sites with a chat of their own: when you move a client site to its own chat in Beepo (to share it with that client), it gets its own updates card there with an Update button for that site. The dashboard's card still lists every site with Update all, and after Update all the site's card gets a done step. Down, back up and sync cards about that site go to its chat too (Beepo does that).

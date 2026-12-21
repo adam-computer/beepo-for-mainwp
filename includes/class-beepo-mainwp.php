@@ -119,7 +119,7 @@ class Beepo_MainWP extends Beepo_Integration {
 			),
 			'mainwp.site_added'       => array(
 				'label'    => __( 'Client site added', 'beepo-for-mainwp' ),
-				'on'       => false,
+				'on'       => true,
 				'priority' => 'low',
 			),
 		);
